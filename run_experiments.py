@@ -4,6 +4,7 @@ import csv
 import glob
 from pathlib import Path
 from kr_cbs import KRCBSSolver
+from smart_krcbs import SmartKRCBSSolver
 from ta_random import TaRandomSolver
 from ta_distance import TaDistanceSolver
 from ta_cbs import TACBSSolver
@@ -173,7 +174,7 @@ if __name__ == '__main__':
     parser.add_argument('--batch', action='store_true', default=False,
                         help='Use batch output instead of animation')
     parser.add_argument('--solver', type=str, required=True,
-                        help='The solver to use (KRCBS, TA-RANDOM, TA-DISTANCE, TA-CBS)')
+                        help='The solver to use (KRCBS, SMART-KRCBS, TA-RANDOM, TA-DISTANCE, TA-CBS)')
     parser.add_argument('--smart', action='store_true', default=False,
                         help='Export SMART simulator files (.map, .scen, path .txt)')
     parser.add_argument('--smart-output-dir', type=str, default='smart/generated',
@@ -216,6 +217,11 @@ if __name__ == '__main__':
             print("***Run KRCBS***")
             KRCBS = KRCBSSolver(my_map, starts, goals, k=args.k)
             paths = KRCBS.find_solution()
+
+        elif args.solver == "SMART-KRCBS":
+            print("***Run SMART-KRCBS***")
+            smart_krcbs = SmartKRCBSSolver(my_map, starts, goals, k=args.k)
+            paths = smart_krcbs.find_solution()
 
         elif args.solver == "TA-RANDOM":
             print("***Run TA-RANDOM***")

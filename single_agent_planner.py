@@ -100,6 +100,71 @@ def get_path(goal_node):
     return path
 
 
+def _get_direction(curr_loc, next_loc):
+    return next_loc[0] - curr_loc[0], next_loc[1] - curr_loc[1]
+
+
+def _get_soft_conflict_penalty(curr, next_loc, next_time, soft_conflicts, soft_weights):
+    if not soft_conflicts:
+        return 0.0
+
+    soft_weights = soft_weights or {}
+    vertex_usage = soft_conflicts.get('vertex_usage', {})
+    edge_usage = soft_conflicts.get('edge_usage', {})
+    cell_pressure = soft_conflicts.get('cell_pressure', {})
+    hotspot_scores = soft_conflicts.get('hotspot_scores', {})
+    risk_window = max(0, int(soft_conflicts.get('risk_window', 0)))
+
+    occupancy_weight = soft_weights.get('occupancy', 0.0)
+    edge_weight = soft_weights.get('edge', 0.0)
+    follow_weight = soft_weights.get('follow', 0.0)
+    hotspot_weight = soft_weights.get('hotspot', 0.0)
+    wait_weight = soft_weights.get('wait', 0.0)
+    turn_weight = soft_weights.get('turn', 0.0)
+    cell_pressure_weight = soft_weights.get('cell_pressure', 0.0)
+
+    penalty = 0.0
+    curr_loc = curr['loc']
+    next_dir = _get_direction(curr_loc, next_loc)
+
+    penalty += hotspot_weight * hotspot_scores.get(next_loc, 0.0)
+    penalty += cell_pressure_weight * cell_pressure.get(next_loc, 0.0)
+
+    for delta in range(0, risk_window + 1):
+        time_weight = 1.0 if delta == 0 else 1.0 / float(delta + 1)
+        for query_time in {next_time - delta, next_time + delta}:
+            if query_time < 0:
+                continue
+            usage_at_time = vertex_usage.get(query_time)
+            if usage_at_time is not None:
+                penalty += occupancy_weight * time_weight * usage_at_time.get(next_loc, 0)
+
+    same_time_edges = edge_usage.get(next_time, {})
+    reverse_flow = same_time_edges.get((next_loc, curr_loc), 0)
+    same_flow = same_time_edges.get((curr_loc, next_loc), 0)
+    penalty += edge_weight * reverse_flow
+    penalty += 0.5 * edge_weight * same_flow
+
+    for delta in range(1, risk_window + 1):
+        time_weight = 1.0 / float(delta + 1)
+        for query_time in (next_time - delta, next_time + delta):
+            if query_time < 0:
+                continue
+            nearby_edges = edge_usage.get(query_time, {})
+            reverse_flow = nearby_edges.get((next_loc, curr_loc), 0)
+            same_flow = nearby_edges.get((curr_loc, next_loc), 0)
+            penalty += follow_weight * time_weight * (reverse_flow + 0.5 * same_flow)
+
+    if next_loc == curr_loc:
+        penalty += wait_weight * (1.0 + hotspot_scores.get(next_loc, 0.0))
+
+    prev_dir = curr.get('prev_dir')
+    if prev_dir is not None and next_dir != (0, 0) and prev_dir != (0, 0) and next_dir != prev_dir:
+        penalty += turn_weight
+
+    return penalty
+
+
 def is_constrained(curr_loc, next_loc, next_time, constraint_table):
     ##############################
     # Check if a move from curr_loc to next_loc at time step next_time violates
@@ -119,11 +184,21 @@ def is_constrained(curr_loc, next_loc, next_time, constraint_table):
 
 
 def push_node(open_list, node):
-    heapq.heappush(open_list, (node['g_val'] + node['h_val'], node['h_val'], node['loc'], node))
+    heapq.heappush(
+        open_list,
+        (
+            node['g_val'] + node['h_val'],
+            node['h_val'],
+            node['timestep'],
+            node['loc'],
+            node.get('prev_dir'),
+            node,
+        ),
+    )
 
 
 def pop_node(open_list):
-    _, _, _, curr = heapq.heappop(open_list)
+    _, _, _, _, _, curr = heapq.heappop(open_list)
     return curr
 
 
@@ -146,7 +221,7 @@ def all_in_map(map, locs):
     return True
 
 
-def a_star(my_map, start_loc, goal_loc, h_values, agent, constraints):
+def a_star(my_map, start_loc, goal_loc, h_values, agent, constraints, soft_conflicts=None, soft_weights=None):
     """ my_map      - binary obstacle map
         start_loc   - start position
         goal_loc    - goal position
@@ -172,9 +247,9 @@ def a_star(my_map, start_loc, goal_loc, h_values, agent, constraints):
     if is_constrained(start_loc, start_loc, 0, constraint_table):
         return None
     h_value = h_values[start_loc]
-    root = {'loc': start_loc, 'g_val': 0, 'h_val': h_value, 'parent': None, 'timestep': 0}
+    root = {'loc': start_loc, 'g_val': 0, 'h_val': h_value, 'parent': None, 'timestep': 0, 'prev_dir': None}
     push_node(open_list, root)
-    closed_list[(root['loc'], root['timestep'])] = root
+    closed_list[(root['loc'], root['timestep'], root['prev_dir'])] = root
     while len(open_list) > 0:
         curr = pop_node(open_list)
         #############################
@@ -192,18 +267,27 @@ def a_star(my_map, start_loc, goal_loc, h_values, agent, constraints):
                 continue
             if is_constrained(curr['loc'], child_loc, curr['timestep'] + 1, constraint_table):
                 continue
+            step_penalty = _get_soft_conflict_penalty(
+                curr,
+                child_loc,
+                curr['timestep'] + 1,
+                soft_conflicts,
+                soft_weights,
+            )
             child = {'loc': child_loc,
-                     'g_val': curr['g_val'] + 1,
+                     'g_val': curr['g_val'] + 1 + step_penalty,
                      'h_val': h_values[child_loc],
                      'parent': curr,
-                     'timestep': curr['timestep'] + 1}
-            if (child['loc'], child['timestep']) in closed_list:
-                existing_node = closed_list[(child['loc'], child['timestep'])]
+                     'timestep': curr['timestep'] + 1,
+                     'prev_dir': _get_direction(curr['loc'], child_loc)}
+            child_key = (child['loc'], child['timestep'], child['prev_dir'])
+            if child_key in closed_list:
+                existing_node = closed_list[child_key]
                 if compare_nodes(child, existing_node):
-                    closed_list[(child['loc'], child['timestep'])] = child
+                    closed_list[child_key] = child
                     push_node(open_list, child)
             else:
-                closed_list[(child['loc'], child['timestep'])] = child
+                closed_list[child_key] = child
                 push_node(open_list, child)
 
     return None  # Failed to find solutions
