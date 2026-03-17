@@ -11,6 +11,19 @@ def hungarian_algorithm(agent_goal_costs):
     ##############################
     # Implement the Hungarian algorithm.
     # Return the optimal assignment as a dictionary mapping agent id to goal id.
-    pass
+    if not agent_goal_costs:
+        return {}
 
+    agent_ids = sorted(agent_goal_costs.keys())
+    cost_matrix = np.array([agent_goal_costs[agent_id] for agent_id in agent_ids], dtype=float)
+
+    if cost_matrix.ndim != 2:
+        raise ValueError("agent_goal_costs must describe a 2D cost matrix.")
+
+    row_ind, col_ind = linear_sum_assignment(cost_matrix)
+
+    assignment = {}
+    for row, col in zip(row_ind, col_ind):
+        assignment[agent_ids[row]] = int(col)
+    return assignment
 

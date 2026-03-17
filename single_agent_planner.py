@@ -1,6 +1,5 @@
 import heapq
 
-
 def move(loc, dir):
     directions = [(0, -1), (1, 0), (0, 1), (-1, 0)]
     return loc[0] + directions[dir][0], loc[1] + directions[dir][1]
@@ -10,10 +9,14 @@ def is_valid_motion(old_loc, new_loc):
     ##############################
     # Check if a move from old_loc to new_loc is valid
     # Check if two agents are in the same location (vertex collision)
-    # TODO
+    if len(set(new_loc)) != len(new_loc):
+        return False
 
     # Check edge collision
-    # TODO
+    for i in range(len(old_loc)):
+        for j in range(i + 1, len(old_loc)):
+            if old_loc[i] == new_loc[j] and old_loc[j] == new_loc[i]:
+                return False
 
     return True
 
@@ -67,8 +70,15 @@ def build_constraint_table(constraints, agent):
     #               the given agent for each time step. The table can be used
     #               for a more efficient constraint violation check in the 
     #               is_constrained function.
-
-    pass
+    constraint_table = {}
+    for constraint in constraints:
+        if constraint['agent'] != agent:
+            continue
+        timestep = constraint['timestep']
+        if timestep not in constraint_table:
+            constraint_table[timestep] = []
+        constraint_table[timestep].append(constraint['loc'])
+    return constraint_table
 
 
 def get_location(path, time):
@@ -96,7 +106,16 @@ def is_constrained(curr_loc, next_loc, next_time, constraint_table):
     # any given constraint. For efficiency the constraints are indexed in a constraint_table
     # by time step, see build_constraint_table.
 
-    pass
+    if next_time not in constraint_table:
+        return False
+    for loc in constraint_table[next_time]:
+        if len(loc) == 1:
+            if loc[0] == next_loc:
+                return True
+        elif len(loc) == 2:
+            if loc[0] == curr_loc and loc[1] == next_loc:
+                return True
+    return False
 
 
 def push_node(open_list, node):
@@ -142,32 +161,49 @@ def a_star(my_map, start_loc, goal_loc, h_values, agent, constraints):
 
     open_list = []
     closed_list = dict()
+    constraint_table = build_constraint_table(constraints, agent)
     earliest_goal_timestep = 0
+    for timestep, locs in constraint_table.items():
+        for loc in locs:
+            if len(loc) == 1 and loc[0] == goal_loc:
+                earliest_goal_timestep = max(earliest_goal_timestep, timestep)
+    max_constraint_timestep = max(constraint_table.keys(), default=0)
+    max_time = max(max_constraint_timestep, len(my_map) * len(my_map[0]))
+    if is_constrained(start_loc, start_loc, 0, constraint_table):
+        return None
     h_value = h_values[start_loc]
-    root = {'loc': start_loc, 'g_val': 0, 'h_val': h_value, 'parent': None}
+    root = {'loc': start_loc, 'g_val': 0, 'h_val': h_value, 'parent': None, 'timestep': 0}
     push_node(open_list, root)
-    closed_list[(root['loc'])] = root
+    closed_list[(root['loc'], root['timestep'])] = root
     while len(open_list) > 0:
         curr = pop_node(open_list)
         #############################
         # Adjust the goal test condition to handle goal constraints
-        if curr['loc'] == goal_loc:
+        if curr['loc'] == goal_loc and curr['timestep'] >= earliest_goal_timestep:
             return get_path(curr)
-        for dir in range(4):
-            child_loc = move(curr['loc'], dir)
+        for dir in range(5):
+            if dir < 4:
+                child_loc = move(curr['loc'], dir)
+            else:
+                child_loc = curr['loc']
+            if curr['timestep'] + 1 > max_time:
+                continue
             if not in_map(my_map, child_loc) or my_map[child_loc[0]][child_loc[1]]:
+                continue
+            if is_constrained(curr['loc'], child_loc, curr['timestep'] + 1, constraint_table):
                 continue
             child = {'loc': child_loc,
                      'g_val': curr['g_val'] + 1,
                      'h_val': h_values[child_loc],
-                     'parent': curr}
-            if (child['loc']) in closed_list:
-                existing_node = closed_list[(child['loc'])]
+                     'parent': curr,
+                     'timestep': curr['timestep'] + 1}
+            if (child['loc'], child['timestep']) in closed_list:
+                existing_node = closed_list[(child['loc'], child['timestep'])]
                 if compare_nodes(child, existing_node):
-                    closed_list[(child['loc'])] = child
+                    closed_list[(child['loc'], child['timestep'])] = child
                     push_node(open_list, child)
             else:
-                closed_list[(child['loc'])] = child
+                closed_list[(child['loc'], child['timestep'])] = child
                 push_node(open_list, child)
 
     return None  # Failed to find solutions

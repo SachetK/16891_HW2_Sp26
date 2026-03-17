@@ -33,8 +33,13 @@ class TaDistanceSolver(KRCBSSolver):
         # Implement Distance-Based Task Assignment
         #           Populate self.goals with one goal for each agent -- matched by their order in the lists.
         #           To do so, please implement the `hungarian_algorithm` function in `hungarian.py`.
-        self.goals = []
-        raise NotImplementedError("Implement Distance-Based Task Assignment")
+        goal_heuristics = [compute_heuristics(my_map, goal) for goal in goals]
+        agent_goal_costs = {
+            i: [h.get(starts[i], float('inf')) for h in goal_heuristics]
+            for i in range(len(starts))
+        }
+        assignment = hungarian_algorithm(agent_goal_costs)
+        self.goals = [goals[assignment[i]] for i in range(len(starts))]
 
         # Compute heuristics for the low-level search.
         self.heuristics = []

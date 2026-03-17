@@ -78,17 +78,23 @@ class WorksReallyWellExecutionManager(ExecutionManager):
         """
         Build temporal precedence constraints for path vertices.
         """
-        ##############################
-        # TODO: Construct the TPG edges.
-        #
-        # Suggested approach:
-        # 1) Sweep time from 0 to max path length - 1.
-        # 2) Keep a dict "last_visit[loc] -> (agent_id, timestep)".
-        # 3) For each (agent_id, t), if another agent was the last visitor of
-        #    that cell, add a dependency into self.tpg_predecessor[agent_id][t].
-        # 4) Treat consecutive waits of the same agent in one cell as a single
-        #    visit so wait blocks do not generate self-dependencies.
-        pass
+        max_t = max(len(path) for path in self.paths)
+        last_visit = {}
+
+        for t in range(max_t):
+            for agent_id, path in enumerate(self.paths):
+                if t >= len(path):
+                    continue
+
+                loc = get_location(path, t)
+                if t > 0 and get_location(path, t - 1) == loc:
+                    continue
+
+                pred = last_visit.get(loc)
+                if pred is not None and pred[0] != agent_id:
+                    self.tpg_predecessor[agent_id][t] = pred
+
+                last_visit[loc] = (agent_id, t)
 
     def _next_non_wait_timestep(self, agent_id: int) -> int:
         """
@@ -112,10 +118,8 @@ class WorksReallyWellExecutionManager(ExecutionManager):
         if pred is None:
             return True
 
-        ##############################
-        # TODO: Replace placeholder with your TPG readiness condition.
-        # Hint: compare predecessor progress to predecessor timestep.
-        return False
+        pred_agent, pred_t = pred
+        return self.agent_progress[pred_agent] > pred_t
 
     def get_next_location_for_all_agents(self) -> List[Tuple[int, int]]:
         """
@@ -125,16 +129,60 @@ class WorksReallyWellExecutionManager(ExecutionManager):
         if all(self.agent_progress[a] >= len(path) - 1 for a, path in enumerate(self.paths)):
             return []
 
-        locations = []
+        current_locations = [get_location(path, self.agent_progress[a]) for a, path in enumerate(self.paths)]
+        current_owner = {loc: agent_id for agent_id, loc in enumerate(current_locations)}
+        desired_moves = {}
+
         for agent_id, path in enumerate(self.paths):
             curr_t = self.agent_progress[agent_id]
-            curr_loc = get_location(path, curr_t)
+            curr_loc = current_locations[agent_id]
 
             next_t = self._next_non_wait_timestep(agent_id)
             next_loc = get_location(path, next_t)
 
-            can_move = next_loc != curr_loc and self._dependency_satisfied(agent_id, next_t)
-            locations.append(next_loc if can_move else curr_loc)
+            if next_loc == curr_loc:
+                continue
+            if not self._dependency_satisfied(agent_id, next_t):
+                continue
+
+            desired_moves[agent_id] = (next_t, next_loc)
+
+        approved_agents = set()
+        reserved_targets = set()
+        progress = True
+        while progress:
+            progress = False
+            for agent_id in sorted(desired_moves, key=lambda a: (desired_moves[a][0], a)):
+                if agent_id in approved_agents:
+                    continue
+
+                next_loc = desired_moves[agent_id][1]
+                if next_loc in reserved_targets:
+                    continue
+
+                occupant = current_owner.get(next_loc)
+                if occupant is None:
+                    approved_agents.add(agent_id)
+                    reserved_targets.add(next_loc)
+                    progress = True
+                    continue
+
+                if occupant in approved_agents:
+                    occupant_target = desired_moves.get(occupant, (None, current_locations[occupant]))[1]
+                    if occupant_target == current_locations[agent_id]:
+                        continue
+                    approved_agents.add(agent_id)
+                    reserved_targets.add(next_loc)
+                    progress = True
+
+        locations = []
+        for agent_id, path in enumerate(self.paths):
+            curr_loc = current_locations[agent_id]
+            next_loc = desired_moves.get(agent_id, (None, curr_loc))[1]
+            if agent_id in approved_agents and next_loc != curr_loc:
+                locations.append(next_loc)
+            else:
+                locations.append(curr_loc)
 
         self.locations = locations
         return locations
